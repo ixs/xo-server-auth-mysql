@@ -23,6 +23,7 @@ async function main(prompts) {
       message: 'Password format',
       choices: [
         { name: 'bcrypt', value: 'bcrypt' },
+        { name: 'SHA-512 crypt ($6$)', value: 'SHA-512-crypt' },
         { name: 'DES (legacy Unix crypt)', value: 'DES' },
         { name: 'None (legacy plaintext)', value: 'None' },
       ],

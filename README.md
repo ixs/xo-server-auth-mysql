@@ -45,9 +45,21 @@ Choose the password format matching the database:
 
 - `bcrypt` is recommended for new deployments. Passwords longer than 72 UTF-8
   bytes are rejected rather than silently truncated.
+- `SHA-512-crypt` verifies Unix crypt `$6$` hashes, using the salt and rounds
+  stored in each hash. Passwords containing NUL or exceeding 511 UTF-8 bytes
+  are rejected. The full 1,000-999,999,999 rounds range is supported; high
+  round counts can consume substantial CPU and thread-pool resources during
+  login.
 - `DES` (traditional Unix crypt) and `None` (plaintext) are legacy formats.
   Migrate the database to bcrypt and then change the plugin configuration; do
   not relabel existing hashes without migrating them.
+
+The SHA-512 crypt implementation uses a native Node.js addon. If a compatible
+prebuilt binary is unavailable (for example, on Debian 12), installation
+compiles it from source and requires a C/C++ toolchain, Python, and `make`.
+Install scripts must be allowed to run for this fallback. If they are disabled
+and no compatible binary is available, selecting `SHA-512-crypt` fails; other
+password formats remain available.
 
 TLS and server certificate **and hostname** verification are enabled by
 default. Use a DNS hostname that matches the certificate; IP literals are
