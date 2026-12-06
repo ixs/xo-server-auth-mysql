@@ -1,49 +1,56 @@
 #!/usr/bin/env node
+'use strict'
 
-import execPromise from 'exec-promise'
-import { bind } from 'lodash'
-import { fromCallback } from 'promise-toolbox'
-import { readFile, writeFile } from 'fs'
+const { default: createPlugin } = require('./index')
 
-import promptSchema, { input, password } from './prompt-schema'
-import createPlugin, { configurationSchema } from './'
-
-// ===================================================================
-
-const CACHE_FILE = './mysql.cache.conf'
-
-// -------------------------------------------------------------------
-
-execPromise(async args => {
-  const config = await promptSchema(
-    configurationSchema,
-    await fromCallback(cb => readFile(CACHE_FILE, 'utf-8', cb)).then(
-      JSON.parse,
-      () => ({})
-    )
-  )
-  await fromCallback(cb =>
-    writeFile(CACHE_FILE, JSON.stringify(config, null, 2), cb)
-  ).then(
-    () => {
-      console.log('configuration saved in %s', CACHE_FILE)
+async function main() {
+  const { confirm, input, number, password, select } = await import('@inquirer/prompts')
+  const tlsEnabled = await confirm({ message: 'Require verified TLS?', default: true })
+  const config = {
+    hostname: await input({ message: 'MySQL hostname', required: true }),
+    port: await number({ message: 'MySQL port', default: 3306, min: 1, max: 65535, required: true }),
+    credentials: {
+      username: await input({ message: 'Database username', required: true }),
+      password: await password({ message: 'Database password', mask: '*' }),
     },
-    error => {
-      console.warn('failed to save configuration in %s', CACHE_FILE)
-      console.warn(error.message)
+    database: await input({ message: 'Database', required: true }),
+    query: await input({
+      message: 'User query',
+      default: 'SELECT id, username, password FROM users WHERE username = ?',
+      required: true,
+    }),
+    crypto_schema: await select({
+      message: 'Password format',
+      choices: [
+        { name: 'bcrypt', value: 'bcrypt' },
+        { name: 'DES (legacy Unix crypt)', value: 'DES' },
+        { name: 'None (legacy plaintext)', value: 'None' },
+      ],
+    }),
+    tls: { enabled: tlsEnabled },
+  }
+
+  if (tlsEnabled) {
+    const caFile = await input({ message: 'CA certificate path (leave empty for system CAs)' })
+    if (caFile) {
+      config.tls.caFile = caFile
     }
-  )
+  }
 
-  const plugin = createPlugin({})
+  const plugin = createPlugin()
   await plugin.configure(config)
+  await plugin.test({
+    username: await input({ message: 'User to authenticate', required: true }),
+    password: await password({
+      message: 'User password',
+      mask: '*',
+      validate: value => value.length > 0 || 'A password is required',
+    }),
+  })
+  console.log('Authentication successful')
+}
 
-  await plugin._authenticate(
-    {
-      username: await input('Username', {
-        validate: input => !!input.length,
-      }),
-      password: await password('Password'),
-    },
-    bind(console.log, console)
-  )
+main().catch(error => {
+  console.error(error.message)
+  process.exitCode = 1
 })
