@@ -3,8 +3,8 @@
 
 const { default: createPlugin } = require('./index')
 
-async function main() {
-  const { confirm, input, number, password, select } = await import('@inquirer/prompts')
+async function main(prompts) {
+  const { confirm, input, number, password, select } = prompts ?? await import('@inquirer/prompts')
   const tlsEnabled = await confirm({ message: 'Require verified TLS?', default: true })
   const config = {
     hostname: await input({ message: 'MySQL hostname', required: true }),
@@ -50,7 +50,11 @@ async function main() {
   console.log('Authentication successful')
 }
 
-main().catch(error => {
-  console.error(error.message)
-  process.exitCode = 1
-})
+if (require.main === module) {
+  main().catch(error => {
+    console.error(error.message)
+    process.exitCode = 1
+  })
+}
+
+module.exports = main

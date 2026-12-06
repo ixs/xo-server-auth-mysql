@@ -25,10 +25,16 @@
   "engines": {
     "node": ">=18"
   },
+  "scripts": {
+    "test": "node --test test/auth.test.js test/cli.test.js"
+  },
   "dependencies": {
     "@inquirer/prompts": "^7.10.1",
     "bcryptjs": "^3.0.3",
     "mysql2": "^3.26.1",
     "unix-crypt-td-js": "^1.1.4"
+  },
+  "devDependencies": {
+    "ajv": "^8.20.0"
   }
 }
