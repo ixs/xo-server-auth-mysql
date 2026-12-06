@@ -9,7 +9,7 @@ const mysql = require('mysql2/promise')
 const crypt = require('unix-crypt-td-js')
 
 const QUERY_TIMEOUT = 10_000
-const PASSWORD_SCHEMES = ['bcrypt', 'DES', 'None']
+const PASSWORD_SCHEMES = ['bcrypt', 'SHA-512-crypt', 'DES', 'None']
 
 const configurationSchema = {
   type: 'object',
@@ -62,6 +62,7 @@ For example: SELECT id, username, password FROM users WHERE username = ?
       enum: PASSWORD_SCHEMES,
       enumNames: [
         'bcrypt',
+        'SHA-512 crypt ($6$)',
         'DES (legacy Unix crypt)',
         'None (legacy plaintext)',
       ],
@@ -122,6 +123,11 @@ async function passwordMatches(password, hash, scheme) {
   switch (scheme) {
     case 'bcrypt':
       return !bcrypt.truncates(password) && bcrypt.compare(password, hash)
+    case 'SHA-512-crypt':
+      if (!hash.startsWith('$6$')) {
+        throw new Error('MySQL authentication query must return a SHA-512 crypt ($6$) hash')
+      }
+      return require('@vlasky/shacrypt').verifyAsync(password, hash)
     case 'DES':
       return equalStrings(crypt(password, hash), hash)
     case 'None':
@@ -159,6 +165,11 @@ class AuthMySQL {
           verifyIdentity: true,
           ...(tls.caFile === undefined ? {} : { ca: await readFile(tls.caFile) }),
         }
+
+    if (conf.crypto_schema === 'SHA-512-crypt') {
+      // An unavailable native addon must not prevent other schemes from loading.
+      require('@vlasky/shacrypt')
+    }
 
     this._conf = {
       connection: {

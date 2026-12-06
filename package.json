@@ -30,6 +30,7 @@
   },
   "dependencies": {
     "@inquirer/prompts": "^7.10.1",
+    "@vlasky/shacrypt": "^0.6.0",
     "bcryptjs": "^3.0.3",
     "mysql2": "^3.26.1",
     "unix-crypt-td-js": "^1.1.4"

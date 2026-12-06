@@ -1,6 +1,7 @@
 'use strict'
 
 const assert = require('node:assert/strict')
+const { execFileSync } = require('node:child_process')
 const { mkdtemp, readFile, rmdir, unlink, writeFile } = require('node:fs/promises')
 const { tmpdir } = require('node:os')
 const { join } = require('node:path')
@@ -14,6 +15,9 @@ const mysql = require('mysql2/promise')
 const { configurationSchema, testSchema, default: createPlugin } = require('..')
 
 const query = 'SELECT id, username, password FROM users WHERE username = ?'
+const defaultSha512Hash = '$6$usesomesalt$tE0KgLEAUJ2NKZp2AZD17j2tfDY/bn6UNZM3YDqqD01l2LEQrnW5fkRkyJlIt5c1VWuGTI0TUAezbjkywbXHP/'
+const maxLengthSha512Hash = '$6$rounds=1000$salt$lZ.wFK7OAdCcgvqIPhZyOij9xOymdmsD2RSyI29dHomGqgMZ9GKPsU9sDQoDKrlHKdS4ij3VGXJFyNkz/Tn4M0'
+const maxUtf8Sha512Hash = '$6$rounds=1000$salt$CW2AqqA2nyTTZ6uGtLZI/D6EvlMmIfC9drB1GO3k6dYOOGlcwsdu2OjeHWpgdGfvrsoh6CbotsT/2NtR3milk/'
 
 function config(overrides = {}) {
   return {
@@ -117,6 +121,152 @@ test('verifies bcrypt and rejects passwords truncated at 72 UTF-8 bytes', async 
   assert.equal(await provider({ username: 'Alice', password: 'incorrect' }), null)
   assert.equal(await provider({ username: 'Alice', password: password + 'é' }), null)
   assert.equal(state.registrations.length, 1)
+})
+
+test('verifies SHA-512 crypt hashes with their stored salt and rounds', async t => {
+  const { plugin, state } = harness(t)
+  await load(plugin, config({ crypto_schema: 'SHA-512-crypt' }))
+  const provider = state.providers[0]
+  const vectors = [
+    {
+      name: 'default rounds',
+      password: 'test-password',
+      hash: defaultSha512Hash,
+    },
+    {
+      name: 'custom rounds',
+      password: 'test-password',
+      hash: '$6$rounds=10000$usesomesalt$GEgzSqsS4Cu3ND5KU80mPq.VWFPZhyY1xLrhuTiQb0p3BPa7Ebl0Qbzfif2B5/ehFQw81z0Q5r6rU4uG0vg/g0',
+    },
+    {
+      name: 'UTF-8 password',
+      password: 'päss😊',
+      hash: '$6$rounds=1000$somesalt$E1kVT0C2Os6L.jhaHnvmUeERrVzouoNyh2Bn8.BOXV0U5Gm5aTdvqXMyP7yIY6lSShcptLFcgpZiKdC63QKaq0',
+    },
+    {
+      name: '64-byte password',
+      password: 'a'.repeat(64),
+      hash: '$6$rounds=1000$salt$KsDeVR2dr6X8AtaDF2ZNMO8gghRA2ybZCqzZFSDds4tZW2X0nEeIuXN9z8Nxpy5b06YvmMAVStdmr9hZ3HFlC.',
+    },
+    {
+      name: 'empty salt',
+      password: 'test-password',
+      hash: '$6$$S334v9uvydPoOjKklDsNDrVOnaWy9h7QFnMmtQ.zF5DX1exgjq2htdwSntW7LFyf7SmHhxtYdft48nmc9XsmB0',
+    },
+    {
+      name: 'maximum password length',
+      password: 'a'.repeat(511),
+      hash: maxLengthSha512Hash,
+    },
+    {
+      name: 'maximum UTF-8 password length',
+      password: 'é'.repeat(255) + 'a',
+      hash: maxUtf8Sha512Hash,
+    },
+  ]
+
+  for (const { name, password, hash } of vectors) {
+    await t.test(name, async () => {
+      state.rows[0].password = hash
+      assert.deepEqual(await provider({ username: 'Alice', password }), { userId: 'xo-1' })
+      assert.equal(await provider({ username: 'Alice', password: password.slice(0, -1) + 'x' }), null)
+    })
+  }
+  assert.equal(state.registrations.length, vectors.length)
+})
+
+test('rejects SHA-512 crypt passwords that would be truncated', async t => {
+  const { plugin, state } = harness(t)
+  state.rows[0].password = maxLengthSha512Hash
+  await load(plugin, config({ crypto_schema: 'SHA-512-crypt' }))
+  const provider = state.providers[0]
+
+  assert.equal(await provider({ username: 'Alice', password: 'a'.repeat(512) }), null)
+  state.rows[0].password = maxUtf8Sha512Hash
+  assert.equal(await provider({ username: 'Alice', password: 'é'.repeat(255) + 'ax' }), null)
+  state.rows[0].password = defaultSha512Hash
+  assert.equal(await provider({ username: 'Alice', password: 'test-password\0suffix' }), null)
+  assert.equal(state.registrations.length, 0)
+})
+
+test('does not cap maximum SHA-512 crypt rounds before rejecting an invalid password', async t => {
+  const { plugin, state } = harness(t)
+  state.rows[0].password = '$6$rounds=999999999$salt$' + '.'.repeat(86)
+  await load(plugin, config({ crypto_schema: 'SHA-512-crypt' }))
+
+  assert.equal(await state.providers[0]({ username: 'Alice', password: 'invalid\0password' }), null)
+  assert.equal(state.registrations.length, 0)
+})
+
+test('supports SHA-512 crypt hashes above one million rounds without blocking the event loop', async t => {
+  const { plugin, state } = harness(t)
+  state.rows[0].password = '$6$rounds=1000001$salt$V8y0mf9qi9VVeddeH8R7CinYcCf8CjZERJS7wE0Xzu4qo8M6NLm/ai7RnVB4AbRaTJneDohCru5/CKBWxAjqX1'
+  await load(plugin, config({ crypto_schema: 'SHA-512-crypt' }))
+
+  let finished = false
+  const authentication = state.providers[0]({ username: 'Alice', password: 'test-password' })
+    .then(result => {
+      finished = true
+      return result
+    })
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(finished, false)
+  assert.deepEqual(await authentication, { userId: 'xo-1' })
+})
+
+test('rejects malformed or non-SHA-512 stored hashes', async t => {
+  const { plugin, state } = harness(t)
+  await load(plugin, config({ crypto_schema: 'SHA-512-crypt' }))
+  const provider = state.providers[0]
+  const credentials = { username: 'Alice', password: 'test-password' }
+
+  for (const hash of [
+    '$5$usesomesalt$NDvkGydcvmUgoYOUNq18kNqyjHBBCae3NsfDgL1DIV9',
+    'test-password',
+  ]) {
+    state.rows[0].password = hash
+    await assert.rejects(provider(credentials), /must return a SHA-512 crypt/)
+  }
+  for (const hash of ['$6$broken', '$6$rounds=oops$salt$hash']) {
+    state.rows[0].password = hash
+    await assert.rejects(provider(credentials), /valid SHA-256 crypt or SHA-512 crypt hash|malformed rounds/)
+  }
+  assert.equal(state.registrations.length, 0)
+})
+
+test('other formats still load when the SHA-512 addon is unavailable', () => {
+  const script = `
+    const assert = require('node:assert/strict')
+    const Module = require('node:module')
+    const originalLoad = Module._load
+    Module._load = function (request, ...args) {
+      if (request === '@vlasky/shacrypt') throw new Error('addon unavailable')
+      return originalLoad.call(this, request, ...args)
+    }
+    const mysql = require('mysql2/promise')
+    mysql.createConnection = async () => ({
+      execute: async () => [[{ id: '1', username: 'Alice', password: 'correct' }]],
+      end: async () => {},
+    })
+    const plugin = require('.').default()
+    const config = {
+      hostname: 'db.example.test',
+      credentials: { username: 'reader' },
+      database: 'accounts',
+      query: 'SELECT id, username, password FROM users WHERE username = ?',
+      crypto_schema: 'None',
+    }
+    ;(async () => {
+      await plugin.configure(config)
+      await plugin.test({ username: 'Alice', password: 'correct' })
+      await assert.rejects(plugin.configure({ ...config, crypto_schema: 'SHA-512-crypt' }), /addon unavailable/)
+      await plugin.test({ username: 'Alice', password: 'correct' })
+    })().catch(error => {
+      console.error(error)
+      process.exitCode = 1
+    })
+  `
+  execFileSync(process.execPath, ['-e', script], { cwd: join(__dirname, '..') })
 })
 
 test('supports existing DES and plaintext passwords without accepting incorrect passwords', async t => {
@@ -302,6 +452,7 @@ test('configuration and test schemas validate through XO-style Ajv settings', ()
   delete configuration.crypto_schema
   assert.equal(validateConfig(configuration), true)
   assert.equal(configuration.crypto_schema, 'bcrypt')
+  assert.equal(validateConfig({ ...configuration, crypto_schema: 'SHA-512-crypt' }), true)
   assert.equal(validateConfig({ ...configuration, hostname: '' }), false)
 
   const validateTest = ajv.compile(testSchema)

@@ -80,3 +80,16 @@ test('reports invalid credentials instead of printing success', async t => {
   await assert.rejects(runCli(prompts), /could not authenticate user/)
   assert.deepEqual(output, [])
 })
+
+test('offers and verifies SHA-512 crypt hashes', async t => {
+  const hash = '$6$usesomesalt$tE0KgLEAUJ2NKZp2AZD17j2tfDY/bn6UNZM3YDqqD01l2LEQrnW5fkRkyJlIt5c1VWuGTI0TUAezbjkywbXHP/'
+  const { prompts, output } = setup(t, hash)
+  prompts.select = async ({ choices }) => {
+    assert.ok(choices.some(({ value }) => value === 'SHA-512-crypt'))
+    return 'SHA-512-crypt'
+  }
+  prompts.password = async ({ message }) => message === 'Database password' ? 'database-secret' : 'test-password'
+
+  await runCli(prompts)
+  assert.deepEqual(output, ['Authentication successful'])
+})
