@@ -1,78 +1,93 @@
 # xo-server-auth-mysql
 
-> MySQL authentication plugin for XO-Server
+MySQL authentication plugin for Xen Orchestra. After a successful login, XO
+binds the database user to an XO user through its `mysql` authentication
+provider. User creation and merging follow the XO server's settings.
 
-This plugin allows MySQL users to authenticate to Xen-Orchestra.
+## Installation
 
-The first time a user signs in, XO will create a new XO user with the
-same identifier.
+Use the latest Node.js LTS supported by Xen Orchestra (Node.js 18 or later is
+required by this plugin). Until a package is published to npm, install from Git:
 
-## Install
-
-Installation of the npm package:
-
-```
-> npm install --global xo-server-auth-mysql
+```sh
+npm install --global 'github:ixs/xo-server-auth-mysql#master'
 ```
 
-## Usage
+XO must be able to discover the installation directory. Compare
+`npm root --global` with `plugins.lookupPaths` in the XO server configuration;
+add the directory if necessary, preserving any other paths you need. Restart XO
+and configure and enable the `auth-mysql` plugin in the web interface.
 
-Like all other xo-server plugins, it can be configured directly via
-the web interface, see [the plugin documentation](https://xen-orchestra.com/docs/plugins.html).
+## Configuration
 
-If you have issues, you can use the provided CLI to gather more
-information:
+Use a dedicated database account with read-only access to the required columns.
+The query must have one `?` parameter for the login name and return at most one
+row with these columns:
 
+- `id`: a non-empty, stable, unique user ID, as a string or integer. Do not
+  reuse IDs for different users.
+- `username`: the user's canonical, non-empty name in the database.
+- `password`: the user's non-empty stored password or hash.
+
+For example:
+
+```sql
+SELECT id, username, password FROM users WHERE username = ? AND enabled = 1
 ```
-> xo-server-auth-mysql
-? hostname database.example.com
-? credentials > username ro_query
-? fill optional credentials > password? Yes
-? credentials > password ********
-? database users
-? query SELECT Account AS username, DESPasswort AS password, ACLs AS permission FROM Users AS U WHERE A.Account = ?
-? crypto_schema DES
-? fill optional insecureAuth? Yes
-? insecureAuth Yes
-configuration saved in ./mysql.cache.conf
-? Username jdoe
-? Password [hidden]
-0 entries found
-Expected one entry, got 0 entries. Not authenticated jdoe.
-```
+
+Use aliases when the database uses different column names. Ensure the login
+name is unique under the database's collation. Filter out disabled users in the
+query; also revoke existing XO sessions when disabling an account. XO's
+`createUserOnFirstSignin` and `authentication.mergeProvidersUsers` settings
+control user creation and conflicts with existing XO users.
+
+Choose the password format matching the database:
+
+- `bcrypt` is recommended for new deployments. Passwords longer than 72 UTF-8
+  bytes are rejected rather than silently truncated.
+- `DES` (traditional Unix crypt) and `None` (plaintext) are legacy formats.
+  Migrate the database to bcrypt and then change the plugin configuration; do
+  not relabel existing hashes without migrating them.
+
+TLS and server certificate **and hostname** verification are enabled by
+default. Use a DNS hostname that matches the certificate; IP literals are
+rejected with TLS because the MySQL driver cannot reliably verify their
+identity. If the CA is not in the system trust store, set `tls.caFile` to a PEM
+CA certificate readable by the XO process. Disabling TLS is an explicit opt-out
+for trusted local connections only; credentials and query results may otherwise
+be exposed on the network.
+
+## Upgrading from 0.0.1
+
+Update the query to return the stable `id` and canonical `username` columns as
+well as `password`. Existing `None` and `DES` configurations remain selectable,
+but should be migrated to bcrypt. Configure TLS or explicitly disable it for a
+trusted local connection. The old `insecureAuth` option is no longer supported;
+disable or remove it and update the database account to use a supported MySQL
+authentication method.
+
+The old diagnostic CLI saved database credentials in `./mysql.cache.conf`.
+The new CLI does not use or delete that file; remove any old copies securely.
+Database credentials configured through XO are stored with XO's plugin
+configuration, so protect access to the XO server and its data store.
+
+## Diagnostic CLI
+
+Run `xo-server-auth-mysql` to enter the connection settings and test a user's
+credentials. Both passwords are masked and no configuration is written to
+disk. The test verifies credentials without creating an XO user.
 
 ## Development
 
-```
-# Install dependencies
-> npm install
-
-# Run the tests
-> npm test
-
-# Continuously compile
-> npm run dev
-
-# Continuously run the tests
-> npm run dev-test
-
-# Build for production (automatically called by npm install)
-> npm run build
+```sh
+npm ci
+npm pack
 ```
 
-## Contributions
-
-Contributions are *very* welcomed, either on the documentation or on
-the code.
-
-You may:
-
-- report any [issue](https://github.com/ixs/xo-server-auth-mysql/issues)
-  you've encountered;
-- fork and create a pull request.
+No separate build step is required.
 
 ## License
 
-Based on [xo-server-auth-ldap](https://github.com/vatesfr/xen-orchestra/tree/master/packages/xo-server-auth-ldap)
+Based on [xo-server-auth-ldap](https://github.com/vatesfr/xen-orchestra/tree/master/packages/xo-server-auth-ldap).
 
 AGPL3 © Andreas Thienemann
