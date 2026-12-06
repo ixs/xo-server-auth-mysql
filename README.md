@@ -81,10 +81,11 @@ disk. The test verifies credentials without creating an XO user.
 
 ```sh
 npm ci
+npm test
 npm pack
 ```
 
-No separate build step is required.
+The unit tests do not require a MySQL server. No separate build step is required.
 
 ## License
 
